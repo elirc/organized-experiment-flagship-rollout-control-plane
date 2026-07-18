@@ -1,0 +1,152 @@
+// What this file does: Defines the relational model for users, sessions, service accounts, segments, flags, versions, dependencies, and exposure metrics.
+// What calls it: Every repository through Prisma Client generated from this schema.
+// What it calls: PostgreSQL via Prisma's datasource configuration.
+// One thing a junior engineer would likely get wrong: Modeling versioned flag config as mutable rows and losing rollback-safe history.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  OPERATOR
+  VIEWER
+}
+
+enum Environment {
+  DEVELOPMENT
+  STAGING
+  PRODUCTION
+}
+
+enum FlagStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+model User {
+  id                String        @id @default(cuid())
+  email             String        @unique
+  name              String
+  passwordHash      String
+  role              UserRole
+  sessions          Session[]
+  createdFlags      FeatureFlag[] @relation("FlagCreatedBy")
+  publishedVersions FlagVersion[] @relation("VersionPublishedBy")
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  expiresAt DateTime
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+}
+
+model ServiceAccount {
+  id                  String           @id @default(cuid())
+  name                String
+  slug                String           @unique
+  tokenHash           String           @unique
+  isActive            Boolean          @default(true)
+  allowedEnvironments Json
+  metrics             ExposureMetric[]
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+}
+
+model Segment {
+  id           String        @id @default(cuid())
+  name         String        @unique
+  description  String?
+  rules        Json
+  rolloutRules RolloutRule[]
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+model FeatureFlag {
+  id              String       @id @default(cuid())
+  key             String       @unique
+  name            String
+  description     String?
+  status          FlagStatus   @default(DRAFT)
+  isKillSwitched  Boolean      @default(false)
+  // ⚠️ SENIOR NOTE: Keeping the active version as a pointer lets rollback be a cheap repoint instead of a destructive rewrite of historical config.
+  activeVersionId String?      @unique
+  activeVersion   FlagVersion? @relation("ActiveFlagVersion", fields: [activeVersionId], references: [id], onDelete: SetNull)
+  versions        FlagVersion[] @relation("FlagVersions")
+  createdById     String
+  createdBy       User         @relation("FlagCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  metrics         ExposureMetric[]
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+}
+
+model FlagVersion {
+  id            String           @id @default(cuid())
+  featureFlagId String
+  versionNumber Int
+  changelog     String?
+  configChecksum String
+  isPublished   Boolean          @default(false)
+  publishedAt   DateTime?
+  publishedById String?
+  featureFlag   FeatureFlag      @relation("FlagVersions", fields: [featureFlagId], references: [id], onDelete: Cascade)
+  rolloutRules  RolloutRule[]
+  dependencies  FlagDependency[]
+  metrics       ExposureMetric[]
+  publishedBy   User?            @relation("VersionPublishedBy", fields: [publishedById], references: [id], onDelete: SetNull)
+  activeForFlag FeatureFlag?     @relation("ActiveFlagVersion")
+  createdAt     DateTime         @default(now())
+
+  @@unique([featureFlagId, versionNumber])
+}
+
+model RolloutRule {
+  id            String       @id @default(cuid())
+  flagVersionId String
+  segmentId     String?
+  environment   Environment
+  priority      Int
+  percentage    Int
+  variant       String
+  enabled       Boolean      @default(true)
+  payload       Json?
+  flagVersion   FlagVersion  @relation(fields: [flagVersionId], references: [id], onDelete: Cascade)
+  segment       Segment?     @relation(fields: [segmentId], references: [id], onDelete: SetNull)
+}
+
+model FlagDependency {
+  id              String      @id @default(cuid())
+  flagVersionId   String
+  requiredFlagId  String
+  requiredVariant String?
+  flagVersion     FlagVersion @relation(fields: [flagVersionId], references: [id], onDelete: Cascade)
+  requiredFlag    FeatureFlag @relation(fields: [requiredFlagId], references: [id], onDelete: Restrict)
+}
+
+model ExposureMetric {
+  id               String          @id @default(cuid())
+  featureFlagId    String
+  flagVersionId    String
+  serviceAccountId String?
+  environment      Environment
+  variant          String
+  dateBucket       DateTime
+  count            Int             @default(0)
+  lastEvaluatedAt  DateTime        @default(now())
+  featureFlag      FeatureFlag     @relation(fields: [featureFlagId], references: [id], onDelete: Cascade)
+  flagVersion      FlagVersion     @relation(fields: [flagVersionId], references: [id], onDelete: Cascade)
+  serviceAccount   ServiceAccount? @relation(fields: [serviceAccountId], references: [id], onDelete: SetNull)
+
+  @@unique([featureFlagId, flagVersionId, serviceAccountId, environment, variant, dateBucket])
+}
