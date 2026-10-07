@@ -31,6 +31,13 @@
 9. `src/repositories/exposureMetricRepository.ts` — `incrementExposureMetric()` upserts the daily counter.
 10. Returns `200` with the evaluation result.
 
+**What this path costs (verified):** step 9 runs on *every* evaluation —
+cache hit or miss (`evaluationService.ts:101-115` awaits the metric write
+before returning the cached decision) — and once more per dependency flag
+visited. So the decision cache removes the flag-graph read and the
+computation, but never the metric upsert; under load, the daily aggregate
+row for a hot flag is the write bottleneck, not the evaluation itself.
+
 ## Flow: Permission rejection on service-account creation
 1. `tests/auth/service-account-route.auth.test.ts` — calls `POST()` from `src/app/api/services/route.ts` as a viewer.
 2. `src/app/api/services/route.ts` — `POST()` requires `services:write`.

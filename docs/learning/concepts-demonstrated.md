@@ -39,6 +39,12 @@ Risk if wrong: Services get non-deterministic or unsafe rollout answers.
 Where to look: `src/services/evaluationService.ts` — `snapshotCache`, `decisionCache`, and `invalidateFlagCaches()`.
 Also see: `src/lib/cache/inMemoryCache.ts` for the TTL cache primitive.
 Risk if wrong: Publish/rollback operations leave stale behavior active in services.
+Three verified caveats worth teaching (details and exercises in
+`guided-reading-path.md`, Step 13): invalidation reaches only the current
+process, so a second instance stays stale up to the 15s/5s TTLs; the cache
+map is unbounded and evicts expired keys only when the same key is read
+again (`inMemoryCache.ts:22-25`); and caching never skips the exposure
+metric write, which runs on cache hits too (`evaluationService.ts:101-115`).
 
 ## Audit-friendly versioning
 Where to look: `prisma/schema.prisma` — `FeatureFlag.activeVersionId` plus `FlagVersion`.
